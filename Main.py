@@ -1,69 +1,82 @@
 import os
-from paginacao import otimo, nru, relogio, wsclock
+from impasses import detectar_impasses
+
+
+def validar_nome(nome, prefixo):
+    numero = nome[1:]
+    if (not nome.startswith(prefixo) or not numero.isascii()
+            or not numero.isdecimal() or not 1 <= int(numero) <= 1024
+            or str(int(numero)) != numero):
+        raise ValueError(f"identificador inválido: {nome}")
+
 
 def ler_entrada(caminho):
     with open(caminho, encoding="utf-8-sig") as arquivo:
-        try:
-            total_paginas = int(arquivo.readline())
-            total_molduras = int(arquivo.readline())
-            ciclo = int(arquivo.readline())
-        except ValueError:
-            raise ValueError("as três primeiras linhas devem conter inteiros") from None
+        linhas = arquivo.read().splitlines()
+    if not linhas:
+        raise ValueError("arquivo vazio")
+    try:
+        total_processos, total_recursos = map(int, linhas[0].split())
+    except ValueError:
+        raise ValueError("a primeira linha deve conter dois inteiros") from None
+    if not (1 <= total_processos <= 1024 and 1 <= total_recursos <= 1024):
+        raise ValueError("as quantidades devem estar entre 1 e 1024")
+    while linhas and not linhas[-1].strip():
+        linhas.pop()
+    if len(linhas) != 1 + 2 * total_processos:
+        raise ValueError("cada processo deve ter duas linhas")
 
-        if not (1 <= total_paginas <= 2**32 and 1 <= total_molduras <= 2**32):
-            raise ValueError("páginas e molduras devem estar entre 1 e 2³²")
-        if not 1 <= ciclo <= 1000:
-            raise ValueError("o ciclo de R deve estar entre 1 e 1000")
-
-        referencias = []
-        for numero, linha in enumerate(arquivo, start=4):
-            if not linha.strip():
-                continue
-            try:
-                pagina, instante, operacao = linha.split()
-                pagina, instante = map(int, (pagina, instante))
-            except ValueError:
-                raise ValueError(f"linha {numero}: esperado página, instante e R ou W") from None
-
-            if not 0 <= pagina < total_paginas:
-                raise ValueError(f"linha {numero}: página fora do espaço virtual")
-            if not 0 <= instante <= 999999 or operacao not in ("R", "W"):
-                raise ValueError(f"linha {numero}: instante ou operação inválida")
-
-            referencias.append((pagina, instante, operacao))
-    return total_molduras, ciclo, referencias
+    grafo = {}
+    processos = set()
+    recursos = set()
+    donos = {}
+    for indice in range(1, len(linhas), 2):
+        alocados = linhas[indice].split()
+        pedidos = linhas[indice + 1].split()
+        if not alocados or not pedidos or alocados[0] != pedidos[0]:
+            raise ValueError("a dupla de linhas deve identificar o mesmo processo")
+        processo = alocados[0]
+        validar_nome(processo, "P")
+        if processo in processos:
+            raise ValueError(f"processo repetido: {processo}")
+        processos.add(processo)
+        grafo.setdefault(processo, set())
+        for nomes, alocacao in ((alocados[1:], True), (pedidos[1:], False)):
+            for recurso in nomes:
+                validar_nome(recurso, "R")
+                recursos.add(recurso)
+                grafo.setdefault(recurso, set())
+                if alocacao:
+                    if recurso in donos and donos[recurso] != processo:
+                        raise ValueError(f"recurso alocado a mais de um processo: {recurso}")
+                    donos[recurso] = processo
+                    grafo[recurso].add(processo)
+                else:
+                    grafo[processo].add(recurso)
+    if len(recursos) > total_recursos:
+        raise ValueError("mais recursos citados do que a quantidade informada")
+    return grafo
 
 
 def main():
     print("Informe o caminho da pasta com os arquivos de teste:")
     caminho = input().strip().strip('"').strip("'")
-
-    for num_teste in range(1, 11):
-        nome_teste = f"TESTE-{num_teste:02d}"
-        caminho_entrada = os.path.join(caminho, f"{nome_teste}.txt")
-        caminho_saida = os.path.join(caminho, f"{nome_teste}-RESULTADO.txt")
-
-        if not os.path.exists(caminho_entrada):
+    for numero in range(1, 11):
+        nome = f"TESTE-{numero:02d}"
+        entrada = os.path.join(caminho, f"{nome}.txt")
+        saida = os.path.join(caminho, f"{nome}-RESULTADO.txt")
+        if not os.path.exists(entrada):
             continue
-
         try:
-            total_molduras, ciclo, referencias = ler_entrada(caminho_entrada)
-            resultado_otimo = otimo(referencias, total_molduras)
-            resultado_nru = nru(referencias, total_molduras, ciclo)
-            resultado_relogio = relogio(referencias, total_molduras, ciclo)
-            resultado_wsclock = wsclock(referencias, total_molduras, ciclo)
-
-
-            with open(caminho_saida, "w", encoding="utf-8") as arquivo:
-                arquivo.write(f"{resultado_otimo}\n")
-                arquivo.write(f"{resultado_nru}\n")
-                arquivo.write(f"{resultado_relogio}\n")
-                arquivo.write(f"{resultado_wsclock}\n")
+            ciclos = detectar_impasses(ler_entrada(entrada))
+            with open(saida, "w", encoding="utf-8") as arquivo:
+                for ciclo in ciclos:
+                    arquivo.write(" ".join(ciclo) + "\n")
         except (OSError, ValueError) as erro:
-            print(f"{nome_teste}: {erro}")
+            print(f"{nome}: {erro}")
             continue
+        print(saida)
 
-        print(caminho_saida)
 
 if __name__ == "__main__":
     main()
